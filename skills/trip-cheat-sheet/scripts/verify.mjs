@@ -7,7 +7,9 @@ import { dirname, resolve, isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const KINDS = new Set(['flight', 'move', 'meeting', 'meal', 'visit', 'check', 'free']);
-const MODES = new Set(['walking', 'transit', 'driving', 'bicycling']);
+const MODES = new Set(['walking', 'transit', 'driving', 'bicycling', 'search']);
+const STATUSES = new Set(['confirmed', 'unverified', 'tbd', 'example']);
+const PROVIDERS = new Set(['google', 'amap', 'apple']);
 const THEMES = new Set(['paper', 'slate', 'night']);
 const TIME_RE = /^([01]?\d|2[0-3]):[0-5]\d$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -24,6 +26,51 @@ function isDate(s) {
   return !Number.isNaN(d.getTime());
 }
 function isLink(href) { return typeof href === 'string' && /^(https?:\/\/|mailto:|tel:)/i.test(href); }
+function tzParts(utcMs, tz) {
+  const f = new Intl.DateTimeFormat('en-CA', {
+    timeZone: tz, hourCycle: 'h23',
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+  });
+  const out = {};
+  for (const p of f.formatToParts(new Date(utcMs))) {
+    if (p.type !== 'literal') out[p.type] = p.value;
+  }
+  if (out.hour === '24') out.hour = '00';
+  return out;
+}
+function offsetAt(tz, utcMs) {
+  const p = tzParts(utcMs, tz);
+  const asUtc = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second);
+  return asUtc - Math.floor(utcMs / 1000) * 1000;
+}
+function wallToUtc(dateStr, hmStr, tz) {
+  const [Y, M, D] = String(dateStr).split('-').map(Number);
+  const [h, m] = String(hmStr).split(':').map(Number);
+  const guess = Date.UTC(Y, M - 1, D, h, m, 0);
+  const utc1 = guess - offsetAt(tz, guess);
+  return guess - offsetAt(tz, utc1);
+}
+function checkEventCopy(copy, at, push) {
+  if (copy === undefined) return;
+  if (typeof copy === 'string') {
+    if (!copy.trim()) push('error', `${at}.copy 不能为空字符串`);
+    return;
+  }
+  if (Array.isArray(copy)) {
+    copy.forEach((item, ci) => {
+      if (typeof item === 'string') {
+        if (!item.trim()) push('error', `${at}.copy[${ci}] 不能为空字符串`);
+      } else if (!item || typeof item !== 'object' || typeof item.value !== 'string' || !item.value.trim()) {
+        push('error', `${at}.copy[${ci}] 需要非空字符串或 { label, value }`);
+      }
+    });
+    return;
+  }
+  if (!copy || typeof copy !== 'object' || typeof copy.value !== 'string' || !copy.value.trim()) {
+    push('error', `${at}.copy 需要非空字符串、{ label, value } 或其数组`);
+  }
+}
 
 function checkHtml(html, label, push) {
   const s = String(html || '');
@@ -95,6 +142,7 @@ export function validateTrip(data, opts = {}) {
   if (!days.length) push('error', 'days 必须至少有一天');
   const dayDates = new Set();
   const allCheckIds = new Set();
+  const statusCounts = { confirmed: 0, unverified: 0, tbd: 0, example: 0 };
   (Array.isArray(root.checklists) ? root.checklists : []).forEach((g, gi) => {
     if (!g || !g.id) push('error', `checklists[${gi}].id 必填`);
     (g && Array.isArray(g.items) ? g.items : []).forEach((it, ii) => {
@@ -120,6 +168,7 @@ export function validateTrip(data, opts = {}) {
     const events = Array.isArray(d && d.events) ? d.events : [];
     if (!events.length) push('warning', `days[${di}]（${d && d.date}）没有事件`);
     const starts = new Set();
+    const timed = [];
     events.forEach((ev, ei) => {
       const at = `days[${di}].events[${ei}]`;
       if (!ev || !ev.title) push('error', `${at}.title 必填`);
@@ -128,46 +177,77 @@ export function validateTrip(data, opts = {}) {
       if (ev && ev.tz && !isTz(ev.tz)) push('error', `${at}.tz 无效：${ev.tz}`);
       if (ev && !ev.tz && !dayTz) push('error', `${at} 缺少时区（day.destination 无效时需显式 event.tz）`);
       if (ev && ev.kind && !KINDS.has(ev.kind)) push('warning', `${at}.kind 建议用 flight/move/meeting/meal/visit/check/free，当前 ${ev.kind}`);
+      if (ev && ev.status !== undefined) {
+        if (!STATUSES.has(ev.status)) push('error', `${at}.status 只能是 confirmed/unverified/tbd/example，当前 ${ev.status}`);
+        else statusCounts[ev.status] += 1;
+      }
+      if (ev) checkEventCopy(ev.copy, at, push);
       if (ev && ev.links) ev.links.forEach((l, li) => { if (!isLink(l && l.href)) push('error', `${at}.links[${li}].href 不合法`); });
-      if (ev && ev.map && ev.map.mode && !MODES.has(ev.map.mode)) push('error', `${at}.map.mode 无效：${ev.map.mode}`);
+      if (ev && ev.map) {
+        if (ev.map.mode && !MODES.has(ev.map.mode)) push('error', `${at}.map.mode 无效：${ev.map.mode}`);
+        if (ev.map.provider && !PROVIDERS.has(ev.map.provider)) push('error', `${at}.map.provider 无效：${ev.map.provider}`);
+        const hasLat = ev.map.lat !== undefined;
+        const hasLng = ev.map.lng !== undefined;
+        if (hasLat !== hasLng) push('error', `${at}.map.lat 与 lng 必须成对出现`);
+        else if (hasLat) {
+          if (typeof ev.map.lat !== 'number' || !Number.isFinite(ev.map.lat) || ev.map.lat < -90 || ev.map.lat > 90) {
+            push('error', `${at}.map.lat 必须是 -90~90 之间的数字`);
+          }
+          if (typeof ev.map.lng !== 'number' || !Number.isFinite(ev.map.lng) || ev.map.lng < -180 || ev.map.lng > 180) {
+            push('error', `${at}.map.lng 必须是 -180~180 之间的数字`);
+          }
+        }
+      }
       if (ev && ev.checkId && !allCheckIds.has(ev.checkId)) push('warning', `${at}.checkId 未匹配任何清单项：${ev.checkId}`);
       if (ev && ev.time) {
         if (starts.has(ev.time)) push('warning', `${at} 与其他事件时间重复：${ev.time}`);
         starts.add(ev.time);
       }
-      // 双时区可计算性
-      if (ev && TIME_RE.test(String(ev.time || ''))) {
+      // 双时区可计算性 & 收集 UTC 时间用于重叠/缓冲校验
+      if (ev && isDate(d.date) && TIME_RE.test(String(ev.time || ''))) {
         const tz = (ev && ev.tz) || dayTz;
         if (isTz(tz)) {
           try {
-            const [hh, mm] = String(ev.time).split(':').map(Number);
-            const [Y, M, D] = String(d.date).split('-').map(Number);
-            const guess = Date.UTC(Y, M - 1, D, hh, mm, 0);
-            new Intl.DateTimeFormat('en-CA', { timeZone: tz, hourCycle: 'h23' }).format(new Date(guess));
-            new Intl.DateTimeFormat('en-CA', { timeZone: isTz(meta.home && meta.home.tz) ? meta.home.tz : 'UTC' }).format(new Date(guess));
+            const startUtc = wallToUtc(d.date, ev.time, tz);
+            new Intl.DateTimeFormat('en-CA', { timeZone: tz, hourCycle: 'h23' }).format(new Date(startUtc));
+            new Intl.DateTimeFormat('en-CA', { timeZone: isTz(meta.home && meta.home.tz) ? meta.home.tz : 'UTC' }).format(new Date(startUtc));
+            let endUtc = null;
+            if (ev.endTime && TIME_RE.test(String(ev.endTime))) {
+              endUtc = wallToUtc(d.date, ev.endTime, tz);
+              if (endUtc <= startUtc) endUtc += 86400000;
+            }
+            timed.push({ ev, idx: ei, startUtc, endUtc });
           } catch {
             push('error', `${at} 双时区换算失败`);
           }
         }
       }
     });
-    // 规划质量：转场缓冲（只检查都有地点、且地点不同的相邻事件）
-    const toMin = (s) => { const [h, m] = String(s).split(':').map(Number); return h * 60 + m; };
-    const timed = events
-      .filter((ev) => ev && TIME_RE.test(String(ev.time || '')))
-      .slice()
-      .sort((a, b) => toMin(a.time) - toMin(b.time));
+    // 规划质量：按真实 UTC 时刻检查时间重叠与转场缓冲
+    timed.sort((a, b) => (a.startUtc - b.startUtc) || (a.idx - b.idx));
     for (let i = 1; i < timed.length; i += 1) {
       const prev = timed[i - 1], cur = timed[i];
-      if (!prev.endTime || !TIME_RE.test(String(prev.endTime))) continue;
-      if (!prev.location || !cur.location) continue;
-      if (String(prev.location) === String(cur.location)) continue;
-      let gap = toMin(cur.time) - toMin(prev.endTime);
-      if (gap < 0) gap += 24 * 60;
-      if (gap === 0) continue; // 同一时刻的连续动作（落地→入境、到站→开始游览）不算转场
-      if (gap < 10) push('warning', `days[${di}] ${prev.endTime} 结束到 ${cur.time} 开始只有 ${gap} 分钟，转场缓冲偏短（建议 10–15 分钟以上）`);
+      if (prev.endUtc === null) continue;
+      const gapMin = Math.round((cur.startUtc - prev.endUtc) / 60000);
+      if (gapMin < 0) {
+        push('warning', `days[${di}] 时间重叠：「${prev.ev.title}」（${prev.ev.endTime} 结束）与「${cur.ev.title}」（${cur.ev.time} 开始）重叠 ${-gapMin} 分钟`);
+        continue;
+      }
+      if (gapMin === 0) continue; // 同一时刻的连续动作（落地→入境、到站→开始游览）不算转场
+      if (!prev.ev.location || !cur.ev.location) continue;
+      if (String(prev.ev.location) === String(cur.ev.location)) continue;
+      if (gapMin < 10) push('warning', `days[${di}] ${prev.ev.endTime} 结束到 ${cur.ev.time} 开始只有 ${gapMin} 分钟，转场缓冲偏短（建议 10–15 分钟以上）`);
     }
   });
+
+  // 日期连续性检查（避免跳日断档）
+  const sortedDates = [...dayDates].filter((dt) => isDate(dt)).sort();
+  for (let i = 1; i < sortedDates.length; i += 1) {
+    const diffDays = Math.round((Date.parse(sortedDates[i] + 'T12:00:00Z') - Date.parse(sortedDates[i - 1] + 'T12:00:00Z')) / 86400000);
+    if (diffDays > 1) {
+      push('warning', `days 日期不连续：${sortedDates[i - 1]} 到 ${sortedDates[i]} 之间缺少 ${diffDays - 1} 天`);
+    }
+  }
 
   const handbook = Array.isArray(root.handbook) ? root.handbook : [];
   const hbIds = new Set();
@@ -203,12 +283,14 @@ export function validateTrip(data, opts = {}) {
     (t && t.links ? t.links : []).forEach((l, li) => { if (!isLink(l && l.href)) push('error', `tickets[${ti}].links[${li}].href 不合法`); });
   });
 
-  // 隐私扫描（警告级）：明显像手机号/身份证/订单号的字符串
+  // 隐私扫描（警告级）：先剥离 URL 避免长数字参数误报
   const flat = JSON.stringify(root);
-  if (/1[3-9]\d{9}/.test(flat)) push('warning', '数据里出现疑似中国大陆手机号，发布前请脱敏');
-  if (/\b\d{15}|\b\d{18}\b/.test(flat)) push('warning', '数据里出现疑似身份证/长数字编号，发布前请脱敏');
+  const flatNoUrls = flat.replace(/https?:\/\/[^\s"'<>]+/gi, '');
+  if (/(?<!\d)1[3-9]\d{9}(?!\d)/.test(flatNoUrls)) push('warning', '数据里出现疑似中国大陆手机号，发布前请脱敏');
+  if (/\b\d{15}\b|\b\d{18}\b/.test(flatNoUrls)) push('warning', '数据里出现疑似身份证/长数字编号，发布前请脱敏');
+  if (/[A-Za-z0-9._%+-]+@(?!example\.com\b)[A-Za-z0-9.-]+\.[A-Za-z]{2,}/i.test(flatNoUrls)) push('warning', '数据里出现疑似个人邮箱地址，发布前请确认是否需要脱敏');
 
-  return { errors, warnings };
+  return { errors, warnings, stats: { statusCounts } };
 }
 
 /* ── CLI ── */
@@ -225,10 +307,14 @@ async function cli() {
   if (!existsSync(abs)) { console.error(`找不到文件：${abs}`); process.exit(2); }
   let data;
   try { data = JSON.parse(readFileSync(abs, 'utf8')); } catch (e) { console.error(`JSON 解析失败：${e.message}`); process.exit(2); }
-  const { errors, warnings } = validateTrip(data, { baseDir: dirname(abs) });
+  const { errors, warnings, stats } = validateTrip(data, { baseDir: dirname(abs) });
   if (!quiet) {
     console.log(`TripCheat verify: ${abs}`);
     warnings.forEach((w) => console.log(`  ⚠️  ${w}`));
+    const sc = stats && stats.statusCounts;
+    if (sc && (sc.confirmed + sc.unverified + sc.tbd + sc.example) > 0) {
+      console.log(`  ℹ️  核验状态：已确认 ${sc.confirmed} · 待核实 ${sc.unverified} · 未定 ${sc.tbd} · 示例 ${sc.example}`);
+    }
   }
   errors.forEach((e) => console.log(`  ❌  ${e}`));
   const ok = errors.length === 0 && (!strict || warnings.length === 0);

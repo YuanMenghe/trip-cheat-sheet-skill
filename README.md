@@ -32,21 +32,21 @@ TripCheat 是一个开源的 [Agent Skill](https://agentskills.io)：装进 Clau
 
 ## 特性
 
-- **三视图**：行程时间线 / 清单 / 手册，底部标签一页切换；「当前 / 下一件事」高亮。
-- **双时区**：目的地实时时钟 + 常驻地时钟，每条事件自动显示「目的地时间 → 常驻地时间」；航班、中转、跨日单独处理。
-- **单文件 / 多文件**：默认输出一个自包含 HTML（发给家人、离线双击都能用）；`--multi` 输出可部署的静态站点，并为每张票券生成独立页面。
+- **三视图与书签**：行程时间线 / 清单 / 手册，底部标签一页切换；「当前 / 下一件事」高亮；日期与视图自动同步 URL hash（`#d=YYYY-MM-DD`、`#checklist`、`#handbook`），刷新直达当前位置。
+- **双时区**：目的地实时时钟 + 常驻地时钟，每条事件显示起止时段与「目的地时间 → 常驻地时间」换算；航班、中转、跨日（`+1`）与夏令时（DST）边界单独处理。
+- **单文件 / 多文件**：默认输出一个自包含 HTML（本地二维码自动内联，真正单个文件直发）；`--multi` 输出可部署静态站点，含离线缓存 `sw.js` 与每人独立的 `ticket-<id>.html`。
 - **票券页**：二维码放大展示、按人分享、屏幕提示；示例仓库只放占位二维码。
-- **地图深链**：按 `meta.mapProvider` 生成 Google / 高德 / Apple 地图链接（Google 路线链接带出行方式参数）。
-- **清单**：勾选状态只存本机浏览器（localStorage），不上传；`copy` 字段一键复制地址、预约号、电话。
+- **真实路线深链**：按 `meta.mapProvider`（或事件级 `map.provider`）生成 Google `/maps/dir/`（含出行方式）、高德导航/定位、Apple 地图链接，支持 `lat`/`lng` 坐标防搜偏。
+- **清单、备注与日历导出**：勾选与事件随手备注只存本机浏览器（localStorage），支持一键清除本机记录；`copy` 字段在清单、手册和事件卡片上一键复制；页脚支持导出标准 `.ics` 日历文件导入手机日程。
 - **手册**：支持搜索，HTML 白名单清洗，适合写「怎么走 / 怎么付 / 出问题找谁」。
-- **调研有标准**：路线必须用地图软件核验（时间区间、末班车、步行距离）；餐厅参考平台评分 + 小红书真实体验（只作个人体验）并确认能否预约；住宿写清通勤、夜间生活便利与报销（发票/标准/押金）条件，以及选址取舍。
+- **调研有标准与工具路由**：路线必须用地图软件核验（时间区间、末班车、步行距离）；餐厅参考平台评分 + 小红书真实体验（只作个人体验）并确认能否预约；住宿写清通勤、夜间生活便利与报销（发票/标准/押金）条件，以及选址取舍；[`research-tools.md`](skills/trip-cheat-sheet/references/research-tools.md) 定义各平台 MCP/CLI 的分工与配额边界。
 - **公差 / 私差 / 混合三条路径**：`meta.tripType` 影响的是**怎么规划**——公差把会议/航班硬约束固定、景点让位、住宿按公司标准；私差重体验与预算；混合分段规划。报销类只在清单里**提醒**（Agent 可代问代记），不做字段与合计。页面头部会显示对应徽章。
-- **时间与上下文细节**：同一时区（如新加坡与北京同为 UTC+8）自动只显示一个时间、顶部标「同时区」；远期行程不会自动滚动跳走，保留日期条与出发提示。
-- **主题与字号**：paper（暖纸）/ slate（冷灰）/ night（夜间）三种主题，小/标准/大/特大四种字号，默认跟随系统深色模式。
-- **PWA**：可加到手机主屏（`--no-pwa` 可关闭）。
-- **密码门**：`--gate-password` 前端 SHA-256 校验 + 本机记忆，熟人分享级保护（边界见 [deploy.md](skills/trip-cheat-sheet/references/deploy.md)）。
+- **时间与上下文细节**：同一时区（如新加坡与北京同为 UTC+8）自动只显示一个时间、顶部标「同时区」；远期行程不会自动滚动跳走，保留日期条与出发提示；事件支持可选 `status` 核验状态角标。
+- **主题与字号**：paper（暖纸）/ slate（冷灰）/ night（夜间）三种主题，小/标准/大/特大四种字号，默认跟随系统深色模式，首屏绘制前脚本避免闪烁。
+- **PWA**：可加到手机主屏（`--multi` 模式带离线 `sw.js`，`--no-pwa` 可关闭）。
+- **密码门**：`--gate-password` 前端 SHA-256 校验 + 首屏绘制前遮罩 + 本机记忆，熟人分享级保护（边界见 [deploy.md](skills/trip-cheat-sheet/references/deploy.md)）。
 - **零后端**：纯静态产物，可部署 GitHub Pages / Cloudflare Pages / 任意静态托管。
-- **数据契约 + 校验器**：`trip-schema.md` 定义字段，`verify.mjs` 检查引用、时区、链接、HTML 白名单，并做隐私扫描（疑似手机号/长编号）。
+- **数据契约 + 校验器**：`trip-schema.md` 定义字段，`verify.mjs` 检查引用、时区、时间重叠与跨日连续性、转场缓冲、链接、HTML 白名单，并做去 URL 干扰的隐私扫描（手机号/长编号/邮箱）。
 
 ## 安装
 
@@ -58,6 +58,7 @@ git clone https://github.com/YuanMenghe/trip-cheat-sheet-skill.git
 
 | 客户端 | 安装位置（全局 / 项目） | 说明 |
 |---|---|---|
+| **Antigravity** | `~/.agents/skills/trip-cheat-sheet/` / 仓库内 `.agents/skills/trip-cheat-sheet/` | 自动扫描跨工具 `.agents/skills/` 目录 |
 | **Claude Code** | `~/.claude/skills/trip-cheat-sheet/` / `.claude/skills/trip-cheat-sheet/` | 个人 skill 全部项目可用；项目 skill 随仓库共享 |
 | **Codex**（OpenAI） | `~/.agents/skills/trip-cheat-sheet/` / 仓库内 `.agents/skills/trip-cheat-sheet/` | Codex 会从当前目录向上扫描 `.agents/skills`；用 `$` 或 `/skills` 触发 |
 | **Cursor** | `~/.cursor/skills/trip-cheat-sheet/` 或 `~/.agents/skills/trip-cheat-sheet/` / `.cursor/skills/`、`.agents/skills/` | Cursor 自动发现 `.agents/skills` 与 `.cursor/skills` |
@@ -162,6 +163,7 @@ trip-cheat-sheet-skill/
     ├── references/
     │   ├── trip-schema.md           # 唯一数据契约（字段 / 时区 / 命令）
     │   ├── content-guide.md         # 内容写作规范（六要素 / 双时区 / 手册章节 / 标注）
+    │   ├── research-tools.md        # 调研工具路由表（地图 / 订票 / 点评 / 天气）
     │   └── deploy.md                # 部署与分享（Pages / Cloudflare / 票券 / 密码门）
     ├── scripts/
     │   ├── build.mjs                # trip.json → 网页
@@ -181,6 +183,7 @@ trip-cheat-sheet-skill/
 - [SKILL.md](skills/trip-cheat-sheet/SKILL.md)：skill 的完整说明与工作流
 - [trip-schema.md](skills/trip-cheat-sheet/references/trip-schema.md)：`trip.json` 数据契约
 - [content-guide.md](skills/trip-cheat-sheet/references/content-guide.md)：内容写作规范（事件六要素、双时区、手册章节、研究优先级）
+- [research-tools.md](skills/trip-cheat-sheet/references/research-tools.md)：调研工具路由与配额边界
 - [deploy.md](skills/trip-cheat-sheet/references/deploy.md)：GitHub Pages / Cloudflare Pages / 静态托管、单多文件、票券分享、密码门
 
 ## License

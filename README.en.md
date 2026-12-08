@@ -30,20 +30,20 @@ It is not another “travel guide generator” — it produces something you can
 
 ## Features
 
-- **Three views**: itinerary timeline / checklist / destination handbook, switched from a bottom tab bar; “current / next event” highlighting.
-- **Dual timezone**: destination and home clocks, per-event conversions; flights, transfers and cross-day events handled. When destination and home share the same UTC offset, only one time is shown and the header says “same timezone”.
-- **Single file or static site**: one self-contained HTML by default (send it, double-click it); `--multi` produces a deployable site with a separate `ticket-<id>.html` per person.
+- **Three views & hash bookmarks**: itinerary timeline / checklist / destination handbook, switched from a bottom tab bar; “current / next event” highlighting; date and view sync to URL hash (`#d=YYYY-MM-DD`, `#checklist`, `#handbook`) for bookmarking and refresh persistence.
+- **Dual timezone**: destination and home clocks, per-event start/end range and home-time conversions; flights, transfers, cross-day (`+1`) and DST transitions handled. When destination and home share the same UTC offset, only one time is shown and the header says “same timezone”.
+- **Single file or static site**: one self-contained HTML by default (local QR images auto-inlined as `data:` URIs); `--multi` produces a deployable site with offline `sw.js` and a separate `ticket-<id>.html` per person.
 - **QR ticket pages**: enlarged QR, per-person sharing, on-screen hints; the repo ships placeholder QR images only.
-- **Map deep links**: Google / Amap / Apple links driven by `meta.mapProvider` (Google directions include the travel mode).
-- **Checklists**: check state kept in `localStorage` only; `copy` fields give one-tap copying of addresses, booking numbers and phone numbers.
+- **Real map directions & coordinates**: Google `/maps/dir/` (with travel mode), Amap navigation/markers, and Apple Maps links driven by `meta.mapProvider` (or per-event `map.provider`), with optional `lat`/`lng` coordinates.
+- **Checklists, local notes & ICS export**: check state and per-event notes stay in `localStorage` only, with a one-tap reset button; `copy` fields work on checklists, handbook sections, and event cards; footer exports a standard `.ics` calendar file.
 - **Handbook**: searchable, HTML whitelist-sanitized; the place for “how to get there / how to pay / who to call”.
-- **Research standards**: routes verified with map apps (time ranges, last trains, walking distances); restaurants cross-checked with platform ratings + Xiaohongshu real experiences (personal experience only) and confirmed for reservation availability; hotels justified by commute, nightlife/shopping access and cost trade-offs.
+- **Research standards & tool routing**: routes verified with map apps (time ranges, last trains, walking distances); restaurants cross-checked with platform ratings + Xiaohongshu real experiences (personal experience only) and confirmed for reservation availability; hotels justified by commute, nightlife/shopping access and cost trade-offs; [`research-tools.md`](skills/trip-cheat-sheet/references/research-tools.md) defines MCP/CLI routing and quota boundaries.
 - **Business / leisure / mixed tracks**: `meta.tripType` changes **how the trip is planned** — business trips lock meeting/flight hard constraints first, let sightseeing yield, and respect company hotel caps; leisure trips prioritize experience and budget; mixed trips are planned in segments. Reimbursement items are just **checklist reminders** (the agent can ask/record), with no structured fields or totals.
-- **Themes and font size**: paper / slate / night themes, four font sizes, follows the system dark mode by default.
-- **PWA**: add to home screen (`--no-pwa` to disable).
-- **Password gate**: `--gate-password` with client-side SHA-256 check and local memory — casual protection for sharing with friends/family (limits in [deploy.md](skills/trip-cheat-sheet/references/deploy.md)).
+- **Themes, font size & status badges**: paper / slate / night themes, four font sizes, pre-paint theme/gate script to avoid flash; optional event `status` badges (`confirmed` / `unverified` / `tbd` / `example`).
+- **PWA**: add to home screen (`--multi` includes offline `sw.js`, `--no-pwa` to disable).
+- **Password gate**: `--gate-password` with client-side SHA-256 check, pre-paint mask, and local memory — casual protection for sharing with friends/family (limits in [deploy.md](skills/trip-cheat-sheet/references/deploy.md)).
 - **Zero backend**: pure static output; deploy to GitHub Pages, Cloudflare Pages or any static host.
-- **Data contract + validator**: `trip-schema.md` defines the fields; `verify.mjs` checks references, timezones, links, HTML whitelist and runs a privacy scan (phone numbers / long IDs).
+- **Data contract + validator**: `trip-schema.md` defines the fields; `verify.mjs` checks references, timezones, overlapping events, day gaps, transfer buffers, links, HTML whitelist and runs a URL-aware privacy scan (phone numbers / long IDs / emails).
 
 ## Install
 
@@ -55,6 +55,7 @@ git clone https://github.com/YuanMenghe/trip-cheat-sheet-skill.git
 
 | Client | Install path (global / project) |
 |---|---|
+| **Antigravity** | `~/.agents/skills/trip-cheat-sheet/` / `.agents/skills/trip-cheat-sheet/` (auto-discovers `.agents/skills`) |
 | **Claude Code** | `~/.claude/skills/trip-cheat-sheet/` / `.claude/skills/trip-cheat-sheet/` |
 | **Codex** (OpenAI) | `~/.agents/skills/trip-cheat-sheet/` / `.agents/skills/trip-cheat-sheet/` (Codex scans `.agents/skills` upward; trigger with `$` or `/skills`) |
 | **Cursor** | `~/.cursor/skills/trip-cheat-sheet/` or `~/.agents/skills/trip-cheat-sheet/` / `.cursor/skills/`, `.agents/skills/` |
@@ -157,6 +158,7 @@ trip-cheat-sheet-skill/
     ├── references/
     │   ├── trip-schema.md           # the data contract (fields / timezones / commands)
     │   ├── content-guide.md         # writing rules (six event elements / dual timezone / handbook chapters)
+    │   ├── research-tools.md        # research tool routing (maps / booking / reviews / weather)
     │   └── deploy.md                # deployment & sharing (Pages / Cloudflare / tickets / password gate)
     ├── scripts/
     │   ├── build.mjs                # trip.json → web page
@@ -176,6 +178,7 @@ trip-cheat-sheet-skill/
 - [SKILL.md](skills/trip-cheat-sheet/SKILL.md) — when and how the skill runs, quality rules
 - [trip-schema.md](skills/trip-cheat-sheet/references/trip-schema.md) — `trip.json` data contract
 - [content-guide.md](skills/trip-cheat-sheet/references/content-guide.md) — writing rules (six event elements, dual timezone, handbook chapters, research priorities)
+- [research-tools.md](skills/trip-cheat-sheet/references/research-tools.md) — research tool routing and quota boundaries
 - [deploy.md](skills/trip-cheat-sheet/references/deploy.md) — GitHub Pages, Cloudflare Pages, static hosting, ticket sharing, password gate limits
 
 ## License & contributing

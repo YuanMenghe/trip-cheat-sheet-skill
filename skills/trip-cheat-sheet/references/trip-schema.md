@@ -28,7 +28,7 @@
 | `lang` | string | — | 默认 `zh-CN` |
 | `startDate` / `endDate` | `YYYY-MM-DD` | ✅ | 行程首尾日期 |
 | `mapProvider` | `"google" \| "amap" \| "apple"` | — | 默认 `google`；中国场景可用 `amap`（高德 URI） |
-| `pwa` | boolean | — | 默认 `true`，生成 manifest 与主屏图标 meta |
+| `pwa` | boolean | — | 默认 `true`，生成 manifest、主屏图标 meta 与多文件模式离线 Service Worker（`sw.js`）；设 `false` 或传 `--no-pwa` 关闭 |
 | `gate` | `{enabled, passwordHash}` | — | 可选密码门：`passwordHash` 为密码的 SHA-256（hex）；`build.mjs --gate-password xxx` 可自动生成 |
 | `footer` | string | — | 页脚备注（如「内容截至 2026-11-10，出行前请复核」） |
 | `showTimezone` | boolean | — | 默认 `true`：每条事件显示「目的地时间 → 常驻地时间」；**目的地与常驻地在同一时区（同一 UTC 偏移）时自动只显示一个时间**，顶部时钟标注「同时区」；设 `false` 可全局关闭换算显示 |
@@ -58,8 +58,10 @@
       "short": "飞东京",
       "detail": "北京 08:00 起飞（东京当地 09:00），预计东京当地 12:30 落地。endTime 按 tz（起飞地）写成本时间 11:30；更推荐把起飞、落地拆成两条事件，各自用当地时区。",
       "kind": "flight",
+      "status": "confirmed",
       "location": "羽田机场 T3",
-      "map": { "query": "羽田机场第3航站楼", "mode": "transit" },
+      "map": { "query": "羽田机场第3航站楼", "mode": "transit", "lat": 35.54399, "lng": 139.76675 },
+      "copy": { "label": "机场日文名", "value": "羽田空港第3ターミナル" },
       "links": [ { "label": "航班动态", "href": "https://example.com" } ],
       "checkId": "check-flight"
     }
@@ -69,13 +71,16 @@
 
 | 字段 | 说明 |
 |---|---|
-| `time` / `endTime` | 事件**所在时区的本地时间** `HH:MM`；`endTime` 可选 |
+| `id` | 可选，稳定事件锚点 id；未填时按 `ev-<dayIdx>-<evIdx>` 生成。建议长期维护的行程显式指定，避免调整顺序后丢失本机备注 |
+| `time` / `endTime` | 事件**所在时区的本地时间** `HH:MM`；`endTime` 可选（页面会同步显示起止时段与跨日 `+1`） |
 | `tz` | 可选；不填则用该 `day.destination` 的时区。**航班跨时区时必填**，表示起飞地时区 |
 | `skipTimezone` | 可选；`true` 时不显示北京时间换算（如"全天自由活动"） |
 | `title` / `short` | 标题 / 短标签（时间轴、通知用） |
 | `detail` | 说明文字，支持纯文本；换行用 `\n` |
 | `kind` | `flight \| move \| meeting \| meal \| visit \| check \| free`，决定图标与颜色 |
-| `location` / `map` | 地点名 / 地图查询参数 + 出行方式（`walking\|transit\|driving\|bicycling`） |
+| `status` | 可选：`confirmed \| unverified \| tbd \| example`，在卡片头部显示「已确认 / 待核实 / 未定 / 示例」角标 |
+| `copy` | 可选，字符串、`{ label?, value }` 或数组；渲染为事件卡片上的一键复制按钮（适合放当地文字地址、确认号占位） |
+| `location` / `map` | 地点名 / 地图参数：`{ query?, address?, lat?, lng?, origin?, mode?, provider? }`。`mode` 支持 `walking \| transit \| driving \| bicycling \| search`；有 `lat`+`lng` 时优先按坐标导航；`provider`（`google \| amap \| apple`）可按单条事件覆盖 `meta.mapProvider` |
 | `links` | 相关官方链接（票务/餐厅/议程），页面渲染为按钮 |
 | `checkId` | 可选，关联清单项 id：该事件完成后可勾选对应清单项 |
 

@@ -11,6 +11,22 @@
   var THEMES = ['paper', 'slate', 'night'];
   var THEME_LABEL = { paper: '暖纸', slate: '冷灰', night: '夜间' };
   var KIND_LABEL = { flight: '航班', move: '交通', meeting: '会议', meal: '餐饮', visit: '游览', check: '办理', free: '自由' };
+  var STATUS_LABEL = { confirmed: '已确认', unverified: '待核实', tbd: '未定', example: '示例' };
+
+  function normalizeCopy(raw) {
+    if (!raw) return [];
+    if (typeof raw === 'string') return [{ label: '复制', value: raw }];
+    if (Array.isArray(raw)) {
+      return raw.map(function (item) {
+        if (!item) return null;
+        if (typeof item === 'string') return { label: '复制', value: item };
+        if (typeof item === 'object' && item.value) return { label: item.label || '复制', value: String(item.value) };
+        return null;
+      }).filter(Boolean);
+    }
+    if (typeof raw === 'object' && raw.value) return [{ label: raw.label || '复制', value: String(raw.value) }];
+    return [];
+  }
 
   function $(sel, root) { return (root || document).querySelector(sel); }
   function parsesJson(id) {
@@ -73,8 +89,8 @@
   function wallToUtc(dateStr, hm, tz) {
     var dp = String(dateStr).split('-').map(Number);
     var guess = Date.UTC(dp[0], dp[1] - 1, dp[2], hm.h, hm.m, 0);
-    var off = offsetAt(tz, guess);
-    return guess - off;
+    var utc1 = guess - offsetAt(tz, guess);
+    return guess - offsetAt(tz, utc1);
   }
   function fmtInTz(utcMs, tz, withDate) {
     var p = tzParts(utcMs, tz);
@@ -110,7 +126,8 @@
           }
         }
         return {
-          id: 'ev-' + di + '-' + ei,
+          id: ev.id || ('ev-' + di + '-' + ei),
+          _idx: ei,
           dayIndex: di,
           date: d.date,
           tz: tz,
@@ -122,6 +139,8 @@
           short: ev.short || ev.title || '',
           detail: ev.detail || '',
           kind: ev.kind || 'meeting',
+          status: ev.status || null,
+          copy: normalizeCopy(ev.copy),
           location: ev.location || '',
           map: ev.map || null,
           links: ev.links || [],
@@ -129,6 +148,7 @@
           skipTimezone: !!ev.skipTimezone
         };
       });
+      events.sort(function (a, b) { return (a.start - b.start) || (a._idx - b._idx); });
       return {
         index: di,
         date: d.date,
@@ -159,11 +179,12 @@
   /* ───────────────────── 主题 / 字号 ───────────────────── */
   function initLook(model, store) {
     var root = document.documentElement;
-    var theme = store.get('theme', null);
-    if (THEMES.indexOf(theme) < 0) {
-      theme = model.meta.theme && THEMES.indexOf(model.meta.theme) >= 0 ? model.meta.theme
+    function defaultTheme() {
+      return model.meta.theme && THEMES.indexOf(model.meta.theme) >= 0 ? model.meta.theme
         : (window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'night' : 'paper');
     }
+    var theme = store.get('theme', null);
+    if (THEMES.indexOf(theme) < 0) theme = defaultTheme();
     applyTheme(theme);
     var font = store.get('font', 'md');
     if (FONTS.indexOf(font) < 0) font = 'md';
@@ -197,7 +218,12 @@
       var next = FONTS[(FONTS.indexOf(cur) + 1) % FONTS.length];
       root.setAttribute('data-font', next); store.set('font', next); paintFont();
     });
-    return { cycleTheme: cycleTheme };
+    function resetLook() {
+      applyTheme(defaultTheme());
+      root.setAttribute('data-font', 'md');
+      paintFont();
+    }
+    return { cycleTheme: cycleTheme, resetLook: resetLook };
   }
 
   /* ───────────────────── 提示 / 复制 ───────────────────── */
@@ -224,25 +250,51 @@
   }
 
   /* ───────────────────── 地图 / 链接 ───────────────────── */
+  function buildMapUrl(meta, map) {
+    if (!map) return null;
+    var hasCoords = typeof map.lat === 'number' && typeof map.lng === 'number' && isFinite(map.lat) && isFinite(map.lng);
+    var label = map.query || map.address || '';
+    var dest = hasCoords ? (map.lat + ',' + map.lng) : label;
+    if (!dest) return null;
+    var mode = map.mode || 'transit';
+    var provider = map.provider || meta.mapProvider || 'google';
+    var origin = map.origin ? String(map.origin) : '';
+
+    if (mode === 'search') {
+      if (provider === 'amap') {
+        if (hasCoords) {
+          return 'https://uri.amap.com/marker?position=' + encodeURIComponent(map.lng + ',' + map.lat) +
+            '&name=' + encodeURIComponent(label || '地点') + '&coordinate=gaode';
+        }
+        return 'https://uri.amap.com/search?keyword=' + encodeURIComponent(label || dest);
+      }
+      if (provider === 'apple') return 'https://maps.apple.com/?q=' + encodeURIComponent(dest);
+      return 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(dest);
+    }
+
+    if (provider === 'amap') {
+      if (hasCoords) {
+        var amapMode = { walking: 'walk', driving: 'car', bicycling: 'ride', transit: 'bus' }[mode] || 'bus';
+        return 'https://uri.amap.com/navigation?to=' + encodeURIComponent(map.lng + ',' + map.lat + ',' + (label || '目的地')) +
+          '&mode=' + amapMode + '&coordinate=gaode';
+      }
+      return 'https://uri.amap.com/search?keyword=' + encodeURIComponent(label || dest);
+    }
+    if (provider === 'apple') {
+      var dirflg = { walking: 'w', transit: 'r', driving: 'd', bicycling: 'c' }[mode] || 'r';
+      return 'https://maps.apple.com/?daddr=' + encodeURIComponent(dest) + '&dirflg=' + dirflg +
+        (origin ? '&saddr=' + encodeURIComponent(origin) : '');
+    }
+    return 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(dest) +
+      '&travelmode=' + encodeURIComponent(mode) +
+      (origin ? '&origin=' + encodeURIComponent(origin) : '');
+  }
   function mapLink(meta, map) {
-    var q = map && (map.query || map.address) || '';
-    if (!q) return null;
-    var mode = (map && map.mode) || 'transit';
-    var provider = meta.mapProvider || 'google';
-    if (provider === 'amap') return 'https://uri.amap.com/search?keyword=' + encodeURIComponent(q);
-    if (provider === 'apple') return 'https://maps.apple.com/?q=' + encodeURIComponent(q);
-    if (mode === 'search') return 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(q);
-    return 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(q);
+    if (!map) return null;
+    return buildMapUrl(meta, { query: map.query, address: map.address, lat: map.lat, lng: map.lng, provider: map.provider, mode: 'search' });
   }
   function mapDirections(meta, ev) {
-    if (!ev.map || !ev.map.query) return null;
-    var mode = ev.map.mode || 'transit';
-    var provider = meta.mapProvider || 'google';
-    if (provider === 'google') {
-      return 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(ev.map.query) +
-        (mode === 'transit' ? '' : '&travelmode=' + encodeURIComponent(mode));
-    }
-    return mapLink(meta, ev.map);
+    return buildMapUrl(meta, ev.map);
   }
 
   /* ───────────────────── 时间显示 ───────────────────── */
@@ -361,7 +413,7 @@
   function initMain(data) {
     var model = buildModel(data);
     var store = makeStore(model);
-    initLook(model, store);
+    var look = initLook(model, store);
 
     var state = {
       view: store.get('view', 'itinerary'),
@@ -372,27 +424,47 @@
     };
     if (!['itinerary', 'checklist', 'handbook'].includes(state.view)) state.view = 'itinerary';
 
+    function todayISO(tz) {
+      var p = tzParts(NOW, tz || model.home.tz);
+      return p.year + '-' + p.month + '-' + p.day;
+    }
     function todayIndex() {
       var now = NOW;
+      for (var k = 0; k < model.days.length; k++) {
+        if (model.days[k].date === todayISO(model.days[k].tz)) return k;
+      }
       for (var i = 0; i < model.days.length; i++) {
         var d = model.days[i];
         if (!d.events.length) continue;
-        var first = d.events[0].start, last = d.events[d.events.length - 1];
-        var end = last.end || last.start;
-        if (now >= first.start && now <= end + 6 * 3600000) return i;
+        var first = d.events[0].start;
+        var maxEnd = d.events.reduce(function (mx, e) { return Math.max(mx, e.end || e.start); }, first);
+        if (now >= first && now <= maxEnd + 6 * 3600000) return i;
       }
       for (var j = 0; j < model.days.length; j++) if (model.days[j].events.length && model.days[j].events[0].start > now) return j;
       return model.days.length - 1;
     }
+    function syncHash() {
+      if (!history.replaceState || state.ticket) return;
+      var target = '';
+      if (state.view === 'checklist') target = '#checklist';
+      else if (state.view === 'handbook') target = '#handbook';
+      else if (state.day != null && model.days[state.day]) target = '#d=' + model.days[state.day].date;
+      if (target && location.hash !== target) history.replaceState(null, '', target);
+    }
     function selectDay(i) {
       if (i < 0 || i >= model.days.length) return;
+      state.ticket = null;
       state.day = i;
+      store.set('day', i);
+      syncHash();
       if (state.view === 'itinerary') renderItinerary();
       paintDaybar();
     }
     function setView(v) {
+      state.ticket = null;
       state.view = v;
       store.set('view', v);
+      syncHash();
       paintTabs();
       renderView();
     }
@@ -433,9 +505,17 @@
       });
     }
 
-    // 清单状态
+    // 清单状态 & 本机备注
     var checks = {};
     (store.get('checks', []) || []).forEach(function (id) { checks[id] = true; });
+    var notes = store.get('notes', {}) || {};
+    if (!notes || typeof notes !== 'object' || Array.isArray(notes)) notes = {};
+    function saveNotes() {
+      var clean = {};
+      Object.keys(notes).forEach(function (k) { if (notes[k]) clean[k] = notes[k]; });
+      notes = clean;
+      store.set('notes', clean);
+    }
     function allItems() {
       var out = [];
       (data.checklists || []).forEach(function (g) {
@@ -456,31 +536,47 @@
           el('b', null, fmtDateCN(d.date).replace('月', '/').replace('日', '')),
           weekday(d.date)
         ]);
-        if (d.date === todayISO()) b.classList.add('has-today');
+        if (d.date === todayISO(d.tz)) b.classList.add('has-today');
         b.addEventListener('click', function () { selectDay(i); });
         bar.appendChild(b);
       });
     }
-    function todayISO() {
-      var p = tzParts(NOW, model.home.tz);
-      return p.year + '-' + p.month + '-' + p.day;
-    }
     function eventNode(ev, info) {
       var node = el('li', { class: 'ev', id: ev.id, 'data-kind': ev.kind });
-      if (ev.start < NOW) node.classList.add('is-past');
+      if ((ev.end || ev.start) < NOW) node.classList.add('is-past');
       if (info && info.kind === 'next' && info.ev.id === ev.id) node.classList.add('is-next');
       if (info && info.kind === 'current' && info.ev.id === ev.id) node.classList.add('is-next');
       var sameTzAsHome = offsetAt(ev.tz, ev.start) === offsetAt(model.home.tz, ev.start);
       var showHome = !ev.skipTimezone && model.meta.showTimezone !== false && !sameTzAsHome;
-      var time = el('div', { class: 'time' }, [el('b', null, fmtInTz(ev.start, ev.tz))]);
+      var timeKids = [el('b', null, fmtInTz(ev.start, ev.tz))];
+      if (ev.end) {
+        var sp = tzParts(ev.start, ev.tz), ep = tzParts(ev.end, ev.tz);
+        var nextDay = (sp.year !== ep.year || sp.month !== ep.month || sp.day !== ep.day) ? '+1' : '';
+        timeKids.push(el('span', { class: 'end' }, '–' + fmtInTz(ev.end, ev.tz) + nextDay));
+      }
+      var time = el('div', { class: 'time' }, timeKids);
       if (showHome) {
         time.appendChild(el('span', { class: 'home' }, (model.home.label || tzLabel(model.home.tz) || '常驻地') + ' ' + fmtInTz(ev.start, model.home.tz)));
       }
       var card = el('div', { class: 'card' });
       var head = el('div', { class: 'head' }, [el('h3', null, ev.title)]);
       if (ev.kind && KIND_LABEL[ev.kind]) head.appendChild(el('span', { class: 'tag' }, KIND_LABEL[ev.kind]));
+      if (ev.status && STATUS_LABEL[ev.status]) head.appendChild(el('span', { class: 'status status-' + ev.status }, STATUS_LABEL[ev.status]));
       card.appendChild(head);
       if (ev.location) card.appendChild(el('div', { class: 'loc' }, '📍 ' + ev.location));
+
+      var noteBox = null;
+      function paintNoteBox() {
+        if (noteBox) { noteBox.remove(); noteBox = null; }
+        if (notes[ev.id]) {
+          noteBox = el('div', { class: 'user-note' }, [
+            el('span', { class: 'local-pill' }, '本机'),
+            el('span', { class: 'note-text' }, notes[ev.id])
+          ]);
+          card.insertBefore(noteBox, actions);
+        }
+      }
+
       var actions = el('div', { class: 'actions' });
       var m = mapDirections(model.meta, ev);
       if (m) actions.appendChild(el('a', { class: 'map', href: m, target: '_blank', rel: 'noopener' }, '地图'));
@@ -488,10 +584,59 @@
         if (!l || !l.href) return;
         actions.appendChild(el('a', { href: l.href, target: '_blank', rel: 'noopener' }, l.label || '链接'));
       });
+      (ev.copy || []).forEach(function (c) {
+        actions.appendChild(el('button', { type: 'button', class: 'copy', onclick: function () { copyText(c.value); } }, c.label === '复制' ? '复制：' + (c.value.length > 14 ? c.value.slice(0, 14) + '…' : c.value) : '复制：' + c.label));
+      });
       if (ev.checkId && (data.checklists || []).some(function (g) { return (g.items || []).some(function (it) { return it.id === ev.checkId; }); })) {
         actions.appendChild(el('button', { type: 'button', onclick: function () { toggleCheck(ev.checkId); } }, checks[ev.checkId] ? '✓ 清单已勾' : '勾选清单项'));
       }
+      var editor = null;
+      var noteBtn = el('button', {
+        type: 'button',
+        class: notes[ev.id] ? 'note-btn has-note' : 'note-btn',
+        onclick: function () {
+          if (editor) { editor.remove(); editor = null; return; }
+          var ta = el('textarea', { rows: '2', placeholder: '记一句本机备注（仅存在此浏览器）' });
+          ta.value = notes[ev.id] || '';
+          var saveBtn = el('button', {
+            type: 'button',
+            class: 'primary',
+            onclick: function () {
+              var val = ta.value.trim();
+              if (val) notes[ev.id] = val; else delete notes[ev.id];
+              saveNotes();
+              paintNoteBox();
+              noteBtn.textContent = notes[ev.id] ? '✎ 备注' : '备注';
+              noteBtn.className = notes[ev.id] ? 'note-btn has-note' : 'note-btn';
+              editor.remove(); editor = null;
+              toast(val ? '备注已存本机' : '已清除备注');
+            }
+          }, '保存');
+          var clearBtn = el('button', {
+            type: 'button',
+            onclick: function () {
+              delete notes[ev.id];
+              saveNotes();
+              paintNoteBox();
+              noteBtn.textContent = '备注';
+              noteBtn.className = 'note-btn';
+              editor.remove(); editor = null;
+              toast('已清除备注');
+            }
+          }, '清空');
+          var cancelBtn = el('button', {
+            type: 'button',
+            onclick: function () { editor.remove(); editor = null; }
+          }, '取消');
+          editor = el('div', { class: 'note-editor' }, [ta, el('div', { class: 'note-editor-btns' }, [saveBtn, clearBtn, cancelBtn])]);
+          card.insertBefore(editor, actions.nextSibling);
+          ta.focus();
+        }
+      }, notes[ev.id] ? '✎ 备注' : '备注');
+      actions.appendChild(noteBtn);
       card.appendChild(actions);
+      paintNoteBox();
+
       if (ev.detail) {
         var d = el('details', null, [el('summary', null, '详情'), el('div', { class: 'detail' }, ev.detail)]);
         card.appendChild(d);
@@ -512,11 +657,12 @@
       var info = nextInfo(model);
       // 出发前 / 结束后提示
       var firstEv = model.allEvents[0], lastEv = model.allEvents[model.allEvents.length - 1];
+      var maxEnd = model.allEvents.reduce(function (mx, e) { return Math.max(mx, e.end || e.start); }, 0);
       if (firstEv && NOW < firstEv.start) {
         var before = el('div', { class: 'note-before' }, [el('p', null, '还没出发：距第一件事还有 ' + relTime(firstEv.start).replace('还有 ', '') + '。清单里的准备项记得勾。')]);
         main.appendChild(before);
       }
-      if (lastEv && (!lastEv.end || NOW > (lastEv.end || lastEv.start))) {
+      if (lastEv && NOW > maxEnd) {
         main.appendChild(el('div', { class: 'note-after ok' }, [el('p', null, '按计划已经结束全部日程，页面仍可查看。')]));
       }
       var head = el('div', { class: 'day-title' }, [
@@ -541,8 +687,8 @@
         main.appendChild(box);
       }
       main.appendChild(footerNode());
-      // 自动滚到"接下来"：只在 3 天内才滚，远期行程保留顶部上下文（日期条/出发提示）
-      if (info.ev && info.ev.dayIndex === state.day && info.ev.start - NOW < 3 * 86400000) {
+      // 自动滚到"接下来"：只在未结束且 3 天内才滚，远期或已结束行程保留顶部上下文
+      if (info.ev && info.kind !== 'after' && info.ev.dayIndex === state.day && info.ev.start - NOW < 3 * 86400000) {
         setTimeout(function () { scrollToEvent(info.ev.id); }, 60);
       }
     }
@@ -654,9 +800,80 @@
     }
     function stripTags(s) { var d = document.createElement('div'); d.innerHTML = s; return d.textContent || ''; }
 
+    function icsEscape(s) {
+      return String(s || '').replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/;/g, '\\;').replace(/,/g, '\\,');
+    }
+    function icsStamp(ms) {
+      var d = new Date(ms);
+      return d.getUTCFullYear() + pad(d.getUTCMonth() + 1) + pad(d.getUTCDate()) + 'T' +
+        pad(d.getUTCHours()) + pad(d.getUTCMinutes()) + pad(d.getUTCSeconds()) + 'Z';
+    }
+    function exportICS() {
+      var stamp = icsStamp(Date.now());
+      var fileSlug = slug(model.meta.title || 'trip');
+      var lines = [
+        'BEGIN:VCALENDAR',
+        'VERSION:2.0',
+        'PRODID:-//TripCheat//Itinerary 1.1//ZH',
+        'CALSCALE:GREGORIAN',
+        'X-WR-CALNAME:' + icsEscape(model.meta.title || '行程')
+      ];
+      model.allEvents.forEach(function (ev) {
+        var endMs = ev.end || (ev.start + 3600000);
+        var descParts = [];
+        if (ev.detail) descParts.push(ev.detail);
+        if (ev.links && ev.links.length) {
+          var ls = ev.links.filter(function (l) { return l && l.href; }).map(function (l) { return (l.label || '链接') + ': ' + l.href; }).join('\n');
+          if (ls) descParts.push(ls);
+        }
+        lines.push('BEGIN:VEVENT');
+        lines.push('UID:' + fileSlug + '-' + ev.id + '@tripcheat');
+        lines.push('DTSTAMP:' + stamp);
+        lines.push('DTSTART:' + icsStamp(ev.start));
+        lines.push('DTEND:' + icsStamp(endMs));
+        lines.push('SUMMARY:' + icsEscape(ev.title));
+        if (ev.location) lines.push('LOCATION:' + icsEscape(ev.location));
+        if (descParts.length) lines.push('DESCRIPTION:' + icsEscape(descParts.join('\n\n')));
+        lines.push('END:VEVENT');
+      });
+      lines.push('END:VCALENDAR');
+      var blob = new Blob([lines.join('\r\n') + '\r\n'], { type: 'text/calendar;charset=utf-8' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = fileSlug + '.ics';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+      toast('已导出日历文件');
+    }
+    function clearLocal() {
+      if (!window.confirm('清除本机保存的勾选、备注、主题和字号？（不会清空密码解锁状态）')) return;
+      ['checks', 'notes', 'day', 'view', 'filter', 'theme', 'font'].forEach(function (k) { store.remove(k); });
+      checks = {};
+      notes = {};
+      state.view = 'itinerary';
+      state.filter = 'open';
+      state.search = '';
+      state.day = todayIndex();
+      state.ticket = null;
+      look.resetLook();
+      if (history.replaceState) history.replaceState(null, '', location.pathname + location.search);
+      paintTabs();
+      renderView();
+      toast('已清除本机记录');
+    }
+
     function footerNode() {
-      if (!model.meta.footer) return el('p', { class: 'foot' });
-      return el('p', { class: 'foot' }, model.meta.footer);
+      var wrap = el('footer', { class: 'foot-wrap' });
+      var tools = el('div', { class: 'foot-tools' }, [
+        el('button', { type: 'button', id: 'export-ics-btn', onclick: exportICS }, '导出日历 (.ics)'),
+        el('button', { type: 'button', id: 'clear-local-btn', class: 'danger', onclick: clearLocal }, '清除本机修改')
+      ]);
+      wrap.appendChild(tools);
+      wrap.appendChild(el('p', { class: 'foot' }, model.meta.footer || '勾选与备注仅存本机浏览器，不上传同步。'));
+      return wrap;
     }
 
     // ── 票券（单文件：页内打开）
@@ -684,7 +901,18 @@
         t.hint ? el('p', { class: 'hint' }, t.hint) : null
       ]);
       (t.links || []).forEach(function (l) { if (l && l.href) card.appendChild(el('a', { href: l.href, target: '_blank', rel: 'noopener', class: 'ticket-back' }, l.label || '链接')); });
-      card.appendChild(el('a', { class: 'ticket-back', href: '#', onclick: function (e) { e.preventDefault(); location.hash = ''; } }, '返回行程'));
+      card.appendChild(el('a', {
+        class: 'ticket-back',
+        href: '#',
+        onclick: function (e) {
+          e.preventDefault();
+          state.ticket = null;
+          if (history.replaceState) history.replaceState(null, '', location.pathname + location.search);
+          syncHash();
+          paintTabs();
+          renderView();
+        }
+      }, '返回行程'));
       wrap.appendChild(card);
       main.appendChild(wrap);
       paintTabs();
@@ -698,27 +926,53 @@
       else renderHandbook();
     }
 
-    // hash 路由：单文件模式的票券
-    function routeHash() {
+    // hash 路由：#ticket-<id> / #checklist / #handbook / #d=YYYY-MM-DD
+    function applyHash(renderNow) {
       var h = location.hash || '';
-      var m = /^#ticket-(.+)$/.exec(h);
-      if (m) {
-        state.ticket = decodeURIComponent(m[1]);
-        renderTicketView(state.ticket);
-      } else if (state.ticket) {
+      var tm = /^#ticket-(.+)$/.exec(h);
+      if (tm) {
+        state.ticket = decodeURIComponent(tm[1]);
+        if (renderNow) renderTicketView(state.ticket);
+        return;
+      }
+      var dm = /^#d=(\d{4}-\d{2}-\d{2})$/.exec(h);
+      if (dm) {
+        for (var i = 0; i < model.days.length; i++) {
+          if (model.days[i].date === dm[1]) {
+            state.ticket = null;
+            state.view = 'itinerary';
+            state.day = i;
+            store.set('day', i);
+            if (renderNow) { paintTabs(); renderView(); }
+            return;
+          }
+        }
+      }
+      if (h === '#checklist' || h === '#handbook') {
         state.ticket = null;
-        renderView();
+        state.view = h.slice(1);
+        store.set('view', state.view);
+        if (renderNow) { paintTabs(); renderView(); }
+        return;
+      }
+      if (state.ticket) {
+        state.ticket = null;
+        if (renderNow) { paintTabs(); renderView(); }
       }
     }
-    window.addEventListener('hashchange', routeHash);
+    window.addEventListener('hashchange', function () { applyHash(true); });
 
     // 启动
     state.day = store.get('day', null);
     if (state.day == null || state.day < 0 || state.day >= model.days.length) state.day = todayIndex();
+    applyHash(false);
     paintTabs();
-    routeHash();
-    if (!state.ticket) renderView();
+    renderView();
     window.addEventListener('scroll', function () { /* noop，占位保证移动端滚动稳定 */ }, { passive: true });
+    if (data.mode === 'multi' && model.meta.pwa !== false && 'serviceWorker' in navigator &&
+      (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+      navigator.serviceWorker.register('./sw.js').catch(function () {});
+    }
   }
 
   /* ───────────────────── 多文件：票券页 ───────────────────── */
@@ -793,9 +1047,14 @@
   function mountGate(data, onUnlock) {
     var gateCfg = (data.meta && data.meta.gate) || data.gate || {};
     var key = 'tripcheat:' + hashStr((data.meta || {}).title || 'trip') + ':gate';
-    try { if (localStorage.getItem(key) === 'ok') { onUnlock(); return; } } catch (e) {}
+    function unlockDone() {
+      document.documentElement.removeAttribute('data-gated');
+      onUnlock();
+    }
+    try { if (localStorage.getItem(key) === 'ok') { unlockDone(); return; } } catch (e) {}
+    document.documentElement.setAttribute('data-gated', '1');
     var gate = document.getElementById('gate');
-    if (!gate) { onUnlock(); return; }
+    if (!gate) { unlockDone(); return; }
     gate.hidden = false;
     gate.textContent = '';
     var form = document.createElement('form');
@@ -817,7 +1076,7 @@
           if (hex === gateCfg.passwordHash) {
             try { localStorage.setItem(key, 'ok'); } catch (e) {}
             gate.hidden = true; gate.textContent = '';
-            onUnlock();
+            unlockDone();
           } else { err.hidden = false; input.select(); }
         });
       } else { err.hidden = false; err.textContent = '当前浏览器不支持本地校验，请换现代浏览器。'; }

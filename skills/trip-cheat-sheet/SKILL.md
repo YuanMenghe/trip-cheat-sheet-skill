@@ -11,7 +11,7 @@ compatibility: Requires Node.js 18+ (ESM + full IANA timezone data via Intl). Bu
 **行程时间线**（今天几点去哪）、**清单**（别忘了什么）、**手册**（怎么走/怎么付/出问题找谁）。
 手机打开即用，支持双时区、深色主题、字号调节、地图深链、二维码票券，可部署到任何静态托管。
 
-页面由本 skill 自带的生成器从**一份 `trip.json`** 构建：数据契约见 [`references/trip-schema.md`](references/trip-schema.md)，写作规范见 [`references/content-guide.md`](references/content-guide.md)，部署见 [`references/deploy.md`](references/deploy.md)。
+页面由本 skill 自带的生成器从**一份 `trip.json`** 构建：数据契约见 [`references/trip-schema.md`](references/trip-schema.md)，写作规范见 [`references/content-guide.md`](references/content-guide.md)，调研工具路由见 [`references/research-tools.md`](references/research-tools.md)，部署见 [`references/deploy.md`](references/deploy.md)。
 
 ## 何时使用
 
@@ -32,10 +32,10 @@ compatibility: Requires Node.js 18+ (ESM + full IANA timezone data via Intl). Bu
 
 | 模式 | 命令 | 产物 |
 |---|---|---|
-| 单文件（默认） | `node scripts/build.mjs trip.json --out dist` | `dist/index.html`（CSS/JS/数据/PWA manifest 全内嵌）+ 按需复制的票券图片 |
-| 多文件站点 | `node scripts/build.mjs trip.json --multi --out dist` | `dist/index.html`、`dist/ticket-<id>.html`、`dist/assets/style.css`、`dist/assets/app.js`、`dist/manifest.json`、复制的票券资源 |
+| 单文件（默认） | `node scripts/build.mjs trip.json --out dist` | `dist/index.html`（CSS/JS/数据/PWA manifest/本地二维码全部内嵌，单文件直发） |
+| 多文件站点 | `node scripts/build.mjs trip.json --multi --out dist` | `dist/index.html`、`dist/ticket-<id>.html`、`dist/assets/style.css`、`dist/assets/app.js`、`dist/manifest.json`、`dist/sw.js`、复制的票券资源 |
 
-页面能力：行程时间线 / 清单 / 手册三视图；「当前/下一件事」高亮；双时区时钟与时间换算；主题（paper/slate/night）与字号切换；Google/高德/Apple 地图深链（Google 路线链接带出行方式参数）；清单勾选（本机 localStorage）；票券二维码页；可选密码门（前端 SHA-256 校验）；可加到主屏（PWA，`--no-pwa` 关闭）。
+页面能力：行程时间线 / 清单 / 手册三视图；「当前/下一件事」高亮；事件起止时间与核验状态徽章；事件级一键复制与本机随手备注；双时区时钟与时间换算；主题（paper/slate/night）与字号切换（首屏防闪烁）；Google/高德/Apple 真实路线深链（支持经纬度坐标与跨区切换）；清单勾选（本机 localStorage）；导出 `.ics` 日历与一键清除本机修改；URL hash 书签直达；票券二维码页；可选密码门（前端 SHA-256 校验，首屏绘制前遮罩）；可加到主屏（PWA，`--multi` 含离线 Service Worker，`--no-pwa` 关闭）。
 
 ## 工作流（6 步）
 
@@ -85,7 +85,7 @@ compatibility: Requires Node.js 18+ (ESM + full IANA timezone data via Intl). Bu
 
 ### 第 2 步：深度调研（联网，区分「已确认」与「待核实」）
 
-按优先级调研，并把来源链接与核查日期记下来：
+按优先级调研，工具分工与配额见 [`references/research-tools.md`](references/research-tools.md)，并把来源链接与核查日期记下来：
 
 | 优先级 | 调研内容 |
 |---|---|
@@ -117,7 +117,7 @@ compatibility: Requires Node.js 18+ (ESM + full IANA timezone data via Intl). Bu
 
 - `meta`：标题、副标题、常驻地（`home`）、起止日期、主题、地图供应商、页脚（写数据截止日期）。
 - `destinations`：每个目的地一个 `id` + IANA 时区（如 `Asia/Tokyo`）。
-- `days[].events`：每条事件至少写 `time` / `title` / `short` / `detail` / `kind`；有地点的写 `location` + `map`；有官方链接的写 `links`；能关联清单的写 `checkId`。
+- `days[].events`：每条事件至少写 `time` / `title` / `short` / `detail` / `kind`；可选 `status`（`confirmed` / `unverified` / `tbd` / `example`）与 `copy`（当地地址等一键复制）；有地点的写 `location` + `map`（建议带 `lat`/`lng` 坐标与出行方式，跨区行程可用 `map.provider` 单独覆盖地图商）；有官方链接的写 `links`；能关联清单的写 `checkId`。
 - `checklists`：按阶段分组（出发前 / 落地后 / 期间 / 返程前），`id` 全局唯一。
 - `handbook`：交通、**住宿**、网络、支付、安全应急、参会、饮食、打包等章节（住宿章写入住/退房/周边/押金；**报销类只放提醒**：发票/审批/行程单等一句话交给清单，不展开成模块；可合并/增补，主题别漏）。
 - `tickets`：每人一张，`qr` 指向占位图或用户自备图片（**不要提交真实票码**）。
@@ -175,6 +175,15 @@ node scripts/verify.mjs <trip.json> --quiet  # 只输出错误摘要
 - **部署**：见 [`references/deploy.md`](references/deploy.md)（GitHub Pages / Cloudflare Pages / 任意静态托管）。
 - **分享票券页**：多文件模式的 `ticket-<id>.html` 可单独发给对应的人；单文件模式用 `#ticket-<id>` 锚点，但同页含所有人内容。
 - **隐私提醒**：公开站点 = 任何人可见。真实二维码、票码、证件号、手机号不要放进公开页面；密码门只是前端校验（详见 `deploy.md`）。
+
+### 增量更新已有 `trip.json`
+
+行程常分多轮敲定（先定框架 → 补酒店/航班 → 临行微调）。改已有 `trip.json` 时按这 4 步走，避免推翻重来：
+
+1. **先读现文件**：保留用户已确认的时间、地点、决策理由和自定义的 `id`（改掉 `id` 会导致用户浏览器里已经存好的清单勾选和本机备注对应不上）。
+2. **局部修补**：只改变更的事件、`checklists` 或 `handbook`；同时核查前后相邻事件的转场缓冲与当天 `note` 是否仍成立，把已落实的「待核实」改为「已确认」并更新 `status`。
+3. **刷新截止日期**：更新 `meta.footer` 中的核查日期。
+4. **重建与严格校验**：`node scripts/build.mjs <trip.json> ... --force` → `node scripts/verify.mjs <trip.json> --strict`，最后向用户列出改了哪几项。
 
 ## 调用示例
 
@@ -249,6 +258,7 @@ skills/trip-cheat-sheet/
 ├── references/
 │   ├── trip-schema.md           # 唯一数据契约（字段/时区/构建命令）
 │   ├── content-guide.md         # 内容写作规范（六要素/双时区/手册章节/标注规则）
+│   ├── research-tools.md        # 调研工具路由表（地图/订票/点评/天气与降级）
 │   └── deploy.md                # 部署与分享（Pages/Cloudflare/单多文件/密码门）
 ├── scripts/
 │   ├── build.mjs                # trip.json → 网页
@@ -273,8 +283,8 @@ skills/trip-cheat-sheet/
 
 ## English quick reference
 
-- **What**: generate a mobile-first travel cheat-sheet web page from one `trip.json` — itinerary timeline, checklists, destination handbook, dual-timezone display, map deep links, QR ticket pages, optional password gate, PWA.
+- **What**: generate a mobile-first travel cheat-sheet web page from one `trip.json` — itinerary timeline, checklists, destination handbook, dual-timezone display, real directions links, `.ics` calendar export, local notes, QR ticket pages, optional password gate, PWA (with offline `sw.js` in `--multi`).
 - **Build**: `node scripts/build.mjs <trip.json> --out dist` (single file, default) or `--multi` (static site with `ticket-<id>.html`). Flags: `--theme paper|slate|night`, `--gate-password`, `--no-pwa`, `--force`, `--quiet`.
 - **Verify**: `node scripts/verify.mjs <trip.json> [--strict] [--quiet]`.
-- **Contract**: `references/trip-schema.md`; writing rules: `references/content-guide.md`; deployment: `references/deploy.md`.
+- **Contract**: `references/trip-schema.md`; writing rules: `references/content-guide.md`; tool routing: `references/research-tools.md`; deployment: `references/deploy.md`.
 - **Never**: fabricate prices/schedules, mix up timezones, or commit real ticket codes, QR images, IDs or phone numbers. Mark verified vs unverified content explicitly.

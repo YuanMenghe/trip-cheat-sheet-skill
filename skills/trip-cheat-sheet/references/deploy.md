@@ -14,13 +14,11 @@ node scripts/build.mjs examples/tokyo-conference/trip.json --out dist
 
 ```text
 dist/
-├── index.html          # CSS / JS / 数据 / PWA manifest 全部内嵌（约 100 KB）
-└── assets/qr-*.svg     # 仅当 tickets[].qr 指向本地图片时复制；data:/http(s) 的 QR 不复制
+└── index.html          # CSS / JS / 数据 / PWA manifest / 本地 QR 图片全部内嵌为单一文件
 ```
 
-- 可以双击 `index.html` 离线打开；
-- 发给别人只要发 `index.html`（若还有二维码资源，连 `assets/` 一起发）；
-- 想做「真正只有一个文件」，把 `tickets[].qr` 换成 `data:` URI 或外链 URL。
+- **真正只有一个 `index.html`**：`build.mjs` 在单文件模式下会把本地相对路径的 `tickets[].qr` 图片自动转成 `data:` URI 内嵌；外链 `http(s)://` 或已有 `data:` 的二维码原样保留；
+- 可以双击 `index.html` 离线打开，也可以直接把这一个文件通过微信/邮件发给家人或同事。
 
 ### 多文件站点（`--multi`）
 
@@ -33,6 +31,7 @@ dist/
 ├── index.html             # 主页面（引用 assets/ 与 manifest.json）
 ├── ticket-<id>.html       # 每张票券一个独立页面，可单独分享
 ├── manifest.json          # PWA manifest（--no-pwa 时不生成）
+├── sw.js                  # PWA 离线缓存 Service Worker（--no-pwa 时不生成）
 └── assets/
     ├── style.css
     ├── app.js
@@ -41,7 +40,8 @@ dist/
 
 - `ticket-<id>.html` 里的 `<id>` 就是 `trip.json` 的 `tickets[].id`（例如 `ticket-badge-a.html`）；
 - 票券页带 `noindex`，但仍然是**公开可访问**的页面（见 §6）；
-- 主页面和票券页都依赖 `assets/`，**不能只传一个 HTML**。
+- 主页面和票券页都依赖 `assets/`，**不能只传一个 HTML**；
+- `sw.js` 对 HTML 页面采用「联网优先、断网回退缓存」，对 `assets/` 与二维码资源采用「缓存优先并后台更新」，加到主屏后在机场或地铁断网也能正常打开。
 
 ## 2. 单文件 vs 多文件怎么选
 
@@ -52,7 +52,7 @@ dist/
 | 要按人分享票券页 | **多文件** | 每张票有独立 `ticket-<id>.html` |
 | 需要按人「最小权限」分享 | **多文件** | 只发对应票券页，不暴露整份行程 |
 | 要密码门 | 两种都支持 | 主页面与多文件模式的 `ticket-<id>.html` 都会弹密码框（同一密码，验证一次后本浏览器记住；见 §6） |
-| 离线保存、打印、邮件附件 | **单文件** | 无外部依赖（注意本地 QR 资源） |
+| 离线保存、打印、邮件附件 | **单文件** | 一个 HTML 含全部资源与二维码，无需额外目录 |
 
 ## 3. 部署到 GitHub Pages
 
@@ -99,7 +99,7 @@ git push -f origin gh-pages
 2. 提交 `docs/`；
 3. **Settings → Pages** 选择当前分支、目录 `/docs`。
 
-三种方式选一种即可；单文件模式只需要 `index.html`（若含二维码资源再加 `assets/`），多文件模式上传整个 `dist/`。
+三种方式选一种即可；单文件模式只需要 `index.html`，多文件模式上传整个 `dist/`。
 
 > **注意**
 > - Pages 站点有自己的 URL，**仓库是私有不代表页面私有**：默认情况下页面公开可访问，不要依赖「仓库私有」保护内容。

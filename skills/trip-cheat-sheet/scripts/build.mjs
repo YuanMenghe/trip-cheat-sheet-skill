@@ -76,6 +76,75 @@ function jsonForScript(obj) {
     .replace(/\u2028/g, '\\u2028')
     .replace(/\u2029/g, '\\u2029');
 }
+function hashStr(s) {
+  let h = 5381;
+  for (let i = 0; i < s.length; i += 1) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+}
+function makePrepaintScript(data) {
+  const prefix = 'tripcheat:' + hashStr((data.meta && data.meta.title) || 'trip') + ':';
+  const explicitTheme = THEMES.has(data.meta && data.meta.theme) ? data.meta.theme : '';
+  const gateEnabled = !!(data.meta && data.meta.gate && data.meta.gate.enabled && data.meta.gate.passwordHash);
+  const cfg = jsonForScript({ prefix, explicitTheme, gateEnabled });
+  return `<script>(function(){var c=${cfg},r=document.documentElement;try{var t=localStorage.getItem(c.prefix+'theme');if(t)t=JSON.parse(t);if(t!=='paper'&&t!=='slate'&&t!=='night'){t=c.explicitTheme||(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'night':'paper');}r.setAttribute('data-theme',t);var f=localStorage.getItem(c.prefix+'font');if(f)f=JSON.parse(f);if(f!=='sm'&&f!=='md'&&f!=='lg'&&f!=='xl')f='md';r.setAttribute('data-font',f);if(c.gateEnabled&&localStorage.getItem(c.prefix+'gate')!=='ok'){r.setAttribute('data-gated','1');}}catch(e){if(c.gateEnabled)r.setAttribute('data-gated','1');}})();</script>`;
+}
+function makeServiceWorker(cacheVer, assets) {
+  const cacheName = `tripcheat-sw-${cacheVer}`;
+  return `/* TripCheat Service Worker (${cacheVer}) */
+const CACHE = ${JSON.stringify(cacheName)};
+const ASSETS = ${JSON.stringify(assets)};
+
+self.addEventListener('install', (e) => {
+  e.waitUntil(
+    caches.open(CACHE)
+      .then((c) => c.addAll(ASSETS))
+      .then(() => self.skipWaiting())
+  );
+});
+
+self.addEventListener('activate', (e) => {
+  e.waitUntil(
+    caches.keys()
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('tripcheat-sw-') && k !== CACHE).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener('fetch', (e) => {
+  if (e.request.method !== 'GET') return;
+  const url = new URL(e.request.url);
+  if (url.origin !== self.location.origin) return;
+  if (e.request.mode === 'navigate' || url.pathname.endsWith('.html')) {
+    e.respondWith(
+      fetch(e.request)
+        .then((res) => {
+          if (res && res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE).then((c) => c.put(e.request, copy));
+          }
+          return res;
+        })
+        .catch(() => caches.match(e.request).then((r) => r || caches.match('./index.html')))
+    );
+    return;
+  }
+  e.respondWith(
+    caches.match(e.request).then((cached) => {
+      const net = fetch(e.request)
+        .then((res) => {
+          if (res && res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE).then((c) => c.put(e.request, copy));
+          }
+          return res;
+        })
+        .catch(() => cached);
+      return cached || net;
+    })
+  );
+});
+`;
+}
 
 /** 手册 HTML 白名单清洗：移除危险标签/属性，只保留文档排版标签与安全链接。 */
 function sanitizeHtml(html) {
@@ -198,10 +267,12 @@ function main() {
   const manifestDataUri = 'data:application/manifest+json;base64,' + Buffer.from(manifestJson, 'utf8').toString('base64');
 
   const copied = [];
+  const disablePwa = opts.noPwa || data.meta.pwa === false;
 
   // 页面数据
   const pageData = JSON.parse(JSON.stringify(data));
   pageData.mode = opts.multi ? 'multi' : 'single';
+  if (disablePwa) pageData.meta.pwa = false;
   pageData.tickets = (pageData.tickets || []).map((t) => ({ ...t, href: opts.multi ? `ticket-${t.id}.html` : `#ticket-${t.id}` }));
 
   // 单文件模式：把本地二维码图片内联成 data URI，保证“一个文件就能发”
@@ -218,6 +289,7 @@ function main() {
   }
 
   const indexTpl = readTpl('index.html');
+  const prepaintJs = makePrepaintScript(data);
   const baseVars = {
     LANG: escapeAttr(data.meta.lang || 'zh-CN'),
     TITLE: escapeAttr(data.meta.title || '行程'),
@@ -225,6 +297,7 @@ function main() {
     DESCRIPTION: escapeAttr(data.meta.subtitle || data.meta.title || '随身行程、清单与手册'),
     THEME_COLOR: THEME_META[theme].bg,
     FAVICON: escapeAttr(favicon),
+    PREPAINT_JS: prepaintJs,
   };
 
   const files = [];
@@ -239,7 +312,7 @@ function main() {
     // ── 单文件 ──
     const vars = {
       ...baseVars,
-      MANIFEST_LINK: opts.noPwa ? '' : `<link rel="manifest" href="${manifestDataUri}">`,
+      MANIFEST_LINK: disablePwa ? '' : `<link rel="manifest" href="${manifestDataUri}">`,
       DATA: jsonForScript(pageData),
     };
     const html = fillTemplate(
@@ -253,10 +326,10 @@ function main() {
     // ── 多文件 ──
     write('assets/style.css', css);
     write('assets/app.js', appJs);
-    if (!opts.noPwa) write('manifest.json', manifestJson);
+    if (!disablePwa) write('manifest.json', manifestJson);
     const vars = {
       ...baseVars,
-      MANIFEST_LINK: opts.noPwa ? '' : '<link rel="manifest" href="manifest.json">',
+      MANIFEST_LINK: disablePwa ? '' : '<link rel="manifest" href="manifest.json">',
       DATA: jsonForScript(pageData),
     };
     const html = fillTemplate(
@@ -271,13 +344,14 @@ function main() {
     const siblings = (data.tickets || []).map((t) => ({ id: t.id, person: t.person || '', title: t.title || '票券', href: `ticket-${t.id}.html` }));
     (data.tickets || []).forEach((t) => {
       const tTicket = { ...t, href: `ticket-${t.id}.html` };
-      const ticketData = { meta: data.meta, mode: 'ticket', ticket: tTicket, siblings };
+      const ticketData = { meta: pageData.meta, mode: 'ticket', ticket: tTicket, siblings };
       const tvars = {
         LANG: escapeAttr(data.meta.lang || 'zh-CN'),
         TITLE: escapeAttr(`${t.title || '票券'}${t.person ? ' · ' + t.person : ''}`),
         DESCRIPTION: escapeAttr(`${data.meta.title || '行程'} · ${t.title || '票券'}`),
         THEME_COLOR: THEME_META[theme].bg,
         FAVICON: escapeAttr(favicon),
+        PREPAINT_JS: prepaintJs,
         CSS_BLOCK: '<link rel="stylesheet" href="assets/style.css">',
         JS_BLOCK: '<script src="assets/app.js"></script>',
         DATA: jsonForScript(ticketData),
@@ -290,6 +364,25 @@ function main() {
       const f = join(outDir, rel);
       if (existsSync(f)) files.push({ rel, bytes: statSync(f).size });
     });
+
+    if (!disablePwa) {
+      const swAssets = Array.from(new Set([
+        './',
+        './index.html',
+        './manifest.json',
+        './assets/style.css',
+        './assets/app.js',
+        ...(data.tickets || []).map((t) => `./ticket-${t.id}.html`),
+        ...copied.map((rel) => `./${rel.replace(/\\/g, '/')}`),
+      ]));
+      const cacheVer = createHash('sha256')
+        .update(css)
+        .update(appJs)
+        .update(JSON.stringify(pageData))
+        .digest('hex')
+        .slice(0, 8);
+      write('sw.js', makeServiceWorker(cacheVer, swAssets));
+    }
   }
 
   const total = files.reduce((n, f) => n + f.bytes, 0);

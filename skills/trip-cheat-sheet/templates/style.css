@@ -72,6 +72,7 @@ html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
 body {
   margin: 0;
   min-height: 100vh;
+  overflow-x: clip;
   font-family: var(--sans);
   font-size: 1rem;
   line-height: 1.65;
@@ -119,10 +120,10 @@ img { max-width: 100%; }
   background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent);
 }
 .icon-btn {
-  min-height: 28px; height: 28px; padding: 0 10px; flex: none;
+  min-height: 36px; padding: 6px 10px; flex: none;
   border-radius: 999px; border: 1px solid var(--line);
   background: var(--card); color: var(--ink);
-  font-size: 12px; font-weight: 600; line-height: 1;
+  font-size: 12px; font-weight: 600; line-height: 1.1;
   display: inline-flex; align-items: center; gap: 4px;
 }
 .clocks { display: flex; gap: 14px; padding: 2px 0 4px; font-size: 11px; color: var(--muted); flex-wrap: wrap; }
@@ -176,16 +177,17 @@ img { max-width: 100%; }
 /* ── 时间轴事件 ───────────────────────────────────────── */
 .timeline { list-style: none; margin: 0 0 14px; padding: 0; }
 .ev {
-  position: relative; display: grid; grid-template-columns: 56px 22px 1fr; gap: 6px;
+  position: relative; display: grid; grid-template-columns: 62px 22px 1fr; gap: 6px;
   padding: 0 0 12px;
 }
 .ev::before {
-  content: ""; position: absolute; left: 72px; top: 24px; bottom: 0;
+  content: ""; position: absolute; left: 78px; top: 24px; bottom: 0;
   width: 2px; background: var(--line);
 }
 .ev:last-child::before { display: none; }
 .ev .time { text-align: right; padding-top: 8px; font-size: 0.78rem; color: var(--muted); font-variant-numeric: tabular-nums; }
-.ev .time b { display: block; color: var(--ink); font-size: 0.86rem; font-weight: 700; }
+.ev .time b { display: block; color: var(--ink); font-size: 0.86rem; font-weight: 700; line-height: 1.2; }
+.ev .time .end { display: block; margin-top: 1px; color: var(--muted); font-size: 0.72rem; line-height: 1.15; }
 .ev .time .home { display: block; margin-top: 2px; color: var(--muted); font-size: 0.68rem; }
 .ev .dot {
   width: 12px; height: 12px; border-radius: 50%; margin-top: 13px; justify-self: center;
@@ -210,7 +212,39 @@ img { max-width: 100%; }
   font-size: 0.68rem; padding: 1px 7px; border-radius: 999px;
   background: var(--accent-soft); color: var(--accent); font-weight: 700;
 }
+.ev .status {
+  font-size: 0.66rem; padding: 1px 7px; border-radius: 999px;
+  font-weight: 700; border: 1px solid transparent;
+}
+.ev .status-confirmed { background: var(--good-soft); color: var(--good); }
+.ev .status-unverified { background: var(--warn-soft); color: var(--warn); }
+.ev .status-tbd { background: var(--bg-soft); color: var(--muted); border-color: var(--line); }
+.ev .status-example { background: var(--bg-soft); color: var(--muted); }
 .ev .loc { color: var(--muted); font-size: 0.82rem; margin-top: 3px; word-break: break-word; }
+.ev .user-note {
+  margin-top: 6px; padding: 6px 9px; border-radius: 10px;
+  background: var(--bg-soft); font-size: 0.82rem; line-height: 1.45;
+  display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap;
+}
+.local-pill {
+  flex: none; font-size: 0.66rem; font-weight: 700; padding: 1px 6px;
+  border-radius: 999px; background: var(--accent-soft); color: var(--accent);
+}
+.ev .note-text { word-break: break-word; white-space: pre-wrap; }
+.ev .note-editor { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.ev .note-editor textarea {
+  width: 100%; box-sizing: border-box; font: inherit; font-size: max(0.9rem, 16px);
+  padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line);
+  background: var(--bg); color: var(--ink); resize: vertical;
+}
+.ev .note-editor-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+.ev .note-editor-btns button {
+  min-height: 36px; padding: 4px 12px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--bg); font-size: 0.78rem;
+}
+.ev .note-editor-btns button.primary {
+  background: var(--accent); color: var(--on-accent); border-color: transparent; font-weight: 650;
+}
 .ev details { margin-top: 6px; }
 .ev details summary { cursor: pointer; font-size: 0.82rem; color: var(--accent); list-style: none; }
 .ev details summary::-webkit-details-marker { display: none; }
@@ -221,11 +255,12 @@ img { max-width: 100%; }
 .ev .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .ev .actions a, .ev .actions button {
   display: inline-flex; align-items: center; gap: 4px;
-  min-height: 32px; padding: 4px 10px; border-radius: 999px;
+  min-height: 38px; padding: 5px 11px; border-radius: 999px;
   border: 1px solid var(--line); background: var(--bg);
   font-size: 0.78rem; text-decoration: none; color: var(--ink);
 }
-.ev .actions a.map { color: var(--accent); border-color: var(--accent); }
+.ev .actions a.map, .ev .actions button.copy { color: var(--accent); border-color: var(--accent); }
+.ev .actions button.has-note { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 .note-before, .note-after {
   margin: 8px 0; padding: 10px 12px; border-radius: 12px;
   background: var(--card); border: 1px dashed var(--line); color: var(--muted); font-size: 0.88rem;
@@ -262,9 +297,9 @@ img { max-width: 100%; }
 .item .row[aria-pressed="true"] .t { text-decoration: line-through; color: var(--muted); font-weight: 500; }
 .item .links { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 12px 10px 44px; }
 .item .links a, .item .links button {
-  min-height: 30px; padding: 3px 10px; border-radius: 999px;
-  border: 1px solid var(--line); background: var(--bg); font-size: 0.76rem;
-  text-decoration: none; color: var(--ink);
+  min-height: 36px; padding: 5px 11px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--bg); font-size: 0.78rem;
+  text-decoration: none; color: var(--ink); display: inline-flex; align-items: center;
 }
 .item .links button.copy { color: var(--accent); border-color: var(--accent); }
 .empty { color: var(--muted); padding: 16px 8px; font-size: 0.9rem; }
@@ -295,8 +330,8 @@ details.sec .body code { font-family: var(--mono); font-size: 0.86em; background
 details.sec .body mark { background: var(--accent-soft); color: var(--ink); padding: 0 2px; border-radius: 3px; }
 details.sec .body .copy-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }
 details.sec .body .copy-row button {
-  min-height: 30px; padding: 3px 10px; border-radius: 999px;
-  border: 1px solid var(--accent); background: transparent; color: var(--accent); font-size: 0.76rem;
+  min-height: 36px; padding: 5px 11px; border-radius: 999px;
+  border: 1px solid var(--accent); background: transparent; color: var(--accent); font-size: 0.78rem;
 }
 details.sec[hidden] { display: none; }
 mark.find { background: var(--warn-soft); color: var(--ink); }
@@ -343,6 +378,7 @@ mark.find { background: var(--warn-soft); color: var(--ink); }
 }
 
 /* ── 门 / 提示 ────────────────────────────────────────── */
+html[data-gated="1"] .app { display: none !important; }
 #gate[hidden] { display: none; }
 #gate {
   position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center;
@@ -371,7 +407,18 @@ mark.find { background: var(--warn-soft); color: var(--ink); }
 }
 #toast.show { opacity: 1; }
 
-.foot { color: var(--muted); font-size: 0.78rem; margin: 20px 0 8px; text-align: center; }
+.foot-wrap { margin: 22px 0 8px; }
+.foot-tools {
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 8px;
+  margin: 0 0 10px;
+}
+.foot-tools button {
+  min-height: 38px; padding: 5px 13px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--card); color: var(--ink);
+  font-size: 0.78rem; font-weight: 600;
+}
+.foot-tools button.danger { color: var(--muted); }
+.foot { color: var(--muted); font-size: 0.78rem; margin: 0; text-align: center; }
 
 /* ── 桌面端微调 ───────────────────────────────────────── */
 @media (min-width: 900px) {
@@ -388,7 +435,7 @@ mark.find { background: var(--warn-soft); color: var(--ink); }
 @media print {
   :root { --bg: #fff; --card: #fff; --ink: #000; --muted: #444; --line: #ccc; }
   body { background: #fff; }
-  .tabbar, #top, #nextbar, .skip, .ticket-back, .ticket-tabs { display: none !important; }
+  .tabbar, #top, #nextbar, .skip, .ticket-back, .ticket-tabs, .foot-tools, .ev .actions, .ev .note-editor { display: none !important; }
   .app { max-width: none; padding: 0; }
   .ticket-card { box-shadow: none; border: 1px solid #999; }
 }
